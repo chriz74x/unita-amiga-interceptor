@@ -1,6 +1,6 @@
 # Interceptor — UNiT A, Rage & Dynamic Systems (1988)
 
-[**Run the intro in your browser**](https://chriz74x.github.io/interceptor-amiga/)
+[**Run the intro in your browser**](https://chriz74x.github.io/unita-amiga-interceptor/)
 
 Native JavaScript/Canvas recreation using the original Amiga graphics, scroller, animation data and SoundTracker soundtrack. No emulator, prerecorded video or external dependencies. DEFLATE-compressed assets and Lola Retro 1084S CRT (Curved by default).
 
