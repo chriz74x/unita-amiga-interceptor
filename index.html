@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interceptor — UNiT A (1988)</title><style>
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#08090d;color:#d4d8e6}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center}.wrap{width:min(100%,1000px);padding:16px;text-align:center}.head{display:flex;align-items:baseline;justify-content:space-between;margin:0 auto 10px;width:min(100%,880px);gap:10px}h1{font-size:clamp(16px,2.4vw,25px);letter-spacing:.08em;margin:0;font-weight:650}small{color:#8e94a9;font-size:12px}.stage{position:relative;width:min(100%,880px);aspect-ratio:368/284;margin:auto;background:#000;line-height:0}canvas{width:100%;height:auto;display:block;image-rendering:pixelated;image-rendering:crisp-edges}.overlay{position:absolute;inset:0;display:grid;place-content:center;background:#0009;line-height:1.5}.overlay[hidden]{display:none}button{border:1px solid #525b77;background:#191e2c;color:#e5e9f4;padding:10px 16px;border-radius:4px;cursor:pointer;font:inherit}button:hover{background:#29344f}button:disabled{opacity:.4;cursor:default}#start{font-size:18px;letter-spacing:.04em;background:#d6dbea;color:#141827;border:none;padding:13px 28px}.controls{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:14px auto 6px}.status{font:12px ui-monospace,monospace;color:#9a9fb1;min-width:120px}.foot{font-size:12px;color:#8e94a9;line-height:1.5;margin:6px auto}.stage:fullscreen{display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:#000}
 #stage > #screen,#stage > #lola{position:absolute;inset:0;width:100%;height:100%;margin:auto}
-#lola{display:none;image-rendering:auto}.stage.lola #screen{display:none}.stage.lola #lola{display:block}
+#lola{visibility:hidden;image-rendering:auto;pointer-events:none}.stage.lola #lola{visibility:visible}
 #stage:fullscreen{aspect-ratio:auto;width:100%;height:100%}
 #stage:fullscreen > #screen,#stage:fullscreen > #lola{width:min(100vw,129.577464789vh);height:min(100vh,77.173913043vw)} </style></head><body><main class="wrap"><div class="head"><h1>INTERCEPTOR</h1><small>UNiT A · Rage · Dynamic Systems · Amiga · 1988</small></div><div id="stage" class="stage"><canvas id="screen" width="368" height="284" aria-label="Interceptor native port"></canvas><canvas id="lola" aria-label="Lola Retro CRT"></canvas><div class="overlay" id="overlay"><button id="start" disabled>Enable sound</button><small id="message" style="margin-top:8px;color:#d4d8e6">50 Hz PAL · original assets</small></div></div><div class="controls"><button id="pause" disabled>Pause</button><button id="restart" disabled>Restart</button><button id="mute" disabled>Audio: ON</button><button id="crt">CRT: 1084S Curved</button><button id="full">Fullscreen</button><span id="status" class="status">Loading…</span></div><p class="foot">Native JavaScript / Canvas port · 50 Hz PAL · original graphics and SoundTracker music. No emulator, video or external dependencies. If autoplay is blocked, select Enable sound to start with synchronized music.</p></main><script>/*
 MIT License
@@ -556,10 +556,10 @@ function setPhase(p) {
 }
 function setSrc(p, unit) { tex(p, 'uSrc', unit, src.tex); ui2(p, 'uSrcSize', src.w, src.h); u1(p, 'uFlip', src.flip); u1(p, 'uSPP', pipe.spp); }
 
-function renderFrame() {
+function renderFrame(pixels) {
   if (pipeDirty) setupPipe();
   if (kernDirty) rebuildKernels();
-  gl.bindTexture(gl.TEXTURE_2D,srcTex2D); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,source); src={tex:srcTex2D,w:source.width,h:source.height,flip:0};
+  gl.bindTexture(gl.TEXTURE_2D,srcTex2D); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,source.width,source.height,0,gl.RGBA,gl.UNSIGNED_BYTE,pixels); src={tex:srcTex2D,w:source.width,h:source.height,flip:0};
   const sc = currentScene(), mode = CABLE_MODE[state.cable], seed = fieldCount % 997;
   // 1. encode
   if (mode < 3) {
@@ -640,7 +640,8 @@ function whitePoint(K) {
 
 
 let pipeDirty=true,kernDirty=true;Object.assign(state,PRESETS.amiga1084.v,{system:'amiga',pal:true});
-return function(mode){const r=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;let w=Math.max(2,Math.round(r.width*dpr)),h=Math.max(2,Math.round(r.height*dpr));const scale=Math.min(1,Math.sqrt(4e6/(w*h)));w=Math.round(w*scale);h=Math.round(h*scale);if(canvas.width!==w||canvas.height!==h||!accum[0]){canvas.width=w;canvas.height=h;accum.forEach(freeTarget);accum=[makeTarget(w,h,true),makeTarget(w,h,true)];clearAccum();}state.curvX=mode===2?.05:0;state.curvY=mode===2?.06:0;fieldCount++;renderFrame();};
+let previousMode=-1;
+return function(mode,pixels){if(gl.isContextLost())throw Error("WebGL context lost");const r=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;let w=Math.max(2,Math.round(r.width*dpr)),h=Math.max(2,Math.round(r.height*dpr));const scale=Math.min(1,Math.sqrt(4e6/(w*h)));w=Math.round(w*scale);h=Math.round(h*scale);if(canvas.width!==w||canvas.height!==h||!accum[0]){canvas.width=w;canvas.height=h;accum.forEach(freeTarget);accum=[makeTarget(w,h,true),makeTarget(w,h,true)];clearAccum();}state.curvX=mode===2?.05:0;state.curvY=mode===2?.06:0;if(previousMode!==mode){clearAccum();previousMode=mode;}fieldCount++;renderFrame(pixels);if(gl.isContextLost())throw Error("WebGL context lost");};
 };
 </script>
 <script>
@@ -1393,12 +1394,44 @@ if(typeof module!=='undefined')module.exports={SoundTracker};
 const $=id=>document.getElementById(id),screen=$('screen'),stage=$('stage'),crt=$('crt'),ctx=screen.getContext('2d',{alpha:false});
 let core,music,ac,node,gain,epoch=null,playing=false,started=false,muted=false,mode=2,lola=null,dirty=true,exited=false;
 const modes=['RAW','1084S Flat','1084S Curved'];
-function draw(){ctx.putImageData(new ImageData(core.rgba,W,H),0,0);stage.classList.toggle('lola',mode!==0);if(mode){try{if(!lola)lola=window.makeLola($('lola'),screen);lola(mode);}catch(e){console.warn('CRT unavailable:',e);mode=0;stage.classList.remove('lola');}}crt.textContent='CRT: '+modes[mode];dirty=false;}
+// Keep the raw canvas alive underneath the CRT. Requested mode and fallback are separate.
+const crtCanvas=$('lola');
+let crtFailed=false,crtLost=false;
+function updateCRTLabel(){
+  crt.textContent='CRT: '+modes[mode]+(mode!==0&&(crtFailed||crtLost)?' (RAW fallback)':'');
+  crt.title=mode!==0&&(crtFailed||crtLost)?'WebGL unavailable. Click to switch mode or retry.':'';
+}
+function draw(){
+  if(!core)return;
+  ctx.putImageData(new ImageData(core.rgba,W,H),0,0);
+  let crtVisible=false;
+  if(mode!==0&&!crtFailed&&!crtLost){
+    try{
+      if(!lola)lola=window.makeLola(crtCanvas,screen);
+      lola(mode,core.rgba);
+      crtVisible=true;
+    }catch(e){
+      console.warn('CRT unavailable:',e);
+      crtFailed=true;
+      lola=null;
+    }
+  }
+  stage.classList.toggle('lola',crtVisible);
+  updateCRTLabel();
+  dirty=false;
+}
+crtCanvas.addEventListener('webglcontextlost',event=>{
+  event.preventDefault();
+  crtLost=true;lola=null;stage.classList.remove('lola');updateCRTLabel();dirty=true;
+});
+crtCanvas.addEventListener('webglcontextrestored',()=>{
+  crtLost=false;crtFailed=false;lola=null;dirty=true;updateCRTLabel();
+});
 function show(){ $('status').textContent=(exited?'Stopped':!started?'Ready':playing?'Running':'Paused')+' · '+(core.frame/50).toFixed(2)+' s';$('pause').textContent=playing?'Pause':'Resume';$('mute').textContent='Audio: '+(muted?'OFF':'ON');}
 function activate(){if(started||!core||ac.state!=='running')return;started=true;playing=true;music=new SoundTracker(core.u,ac.sampleRate,core.d);node=ac.createScriptProcessor(1024,0,2);gain=ac.createGain();node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);if(!playing){l.fill(0);r.fill(0);return;}if(epoch===null)epoch=e.playbackTime;music.render(l,r);};node.connect(gain);gain.connect(ac.destination);$('overlay').hidden=true;for(const id of ['pause','restart','mute'])$(id).disabled=false;show();}
 function attempt(){if(!core)return;try{if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)throw Error('Web Audio unavailable');ac=new A();ac.onstatechange=()=>{if(ac.state==='running')activate();};}ac.resume().then(activate).catch(()=>{});activate();setTimeout(()=>{if(!started){$('overlay').hidden=false;$('start').disabled=false;$('message').textContent='50 Hz PAL · original assets';}},250);}catch(e){$('message').textContent=e.message;}}
 function restart(){if(!started){attempt();return;}core.reset();music.reset();epoch=null;exited=false;playing=true;ac.resume();$('overlay').hidden=true;dirty=true;show();}
-$('start').onclick=()=>exited?restart():attempt();$('pause').onclick=()=>{if(!started||exited)return;playing=!playing;if(playing)ac.resume();else ac.suspend();show();};$('restart').onclick=restart;$('mute').onclick=()=>{muted=!muted;gain.gain.value=muted?0:1;show();};crt.onclick=()=>{mode=(mode+1)%3;dirty=true;};$('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(stage.requestFullscreen)stage.requestFullscreen().catch(console.warn);else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();};stage.oncontextmenu=e=>{e.preventDefault();if(!started)return;playing=false;exited=true;ac.suspend();$('overlay').hidden=false;$('start').textContent='Restart';show();};window.addEventListener('resize',()=>dirty=true);document.addEventListener('fullscreenchange',()=>dirty=true);
+$('start').onclick=()=>exited?restart():attempt();$('pause').onclick=()=>{if(!started||exited)return;playing=!playing;if(playing)ac.resume();else ac.suspend();show();};$('restart').onclick=restart;$('mute').onclick=()=>{muted=!muted;gain.gain.value=muted?0:1;show();};crt.onclick=()=>{mode=(mode+1)%3;crtFailed=false;updateCRTLabel();dirty=true;};$('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(stage.requestFullscreen)stage.requestFullscreen().catch(console.warn);else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();};stage.oncontextmenu=e=>{e.preventDefault();if(!started)return;playing=false;exited=true;ac.suspend();$('overlay').hidden=false;$('start').textContent='Restart';show();};window.addEventListener('resize',()=>dirty=true);document.addEventListener('fullscreenchange',()=>dirty=true);
 function loop(){requestAnimationFrame(loop);if(!core)return;if(playing&&epoch!==null){const target=Math.max(0,Math.floor((ac.currentTime-epoch)*50));if(target>core.frame){while(core.frame<target)core.step(core.frame+1===target);dirty=true;show();}}if(dirty)draw();}
 (async()=>{try{const packed=Uint8Array.from(atob(PACKED.join('')),c=>c.charCodeAt(0));const data=new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());if(data.length!==91616)throw Error('Unexpected asset size');core=new Interceptor(data.subarray(0,5736),data.subarray(5736));draw();show();$('start').disabled=false;window.__intro={get frame(){return core.frame},get audioState(){return ac?.state},get started(){return started},get mode(){return mode},get dataLength(){return data.length},seek(n){if(playing)throw Error('Pause first');core.reset();for(let i=0;i<n;i++)core.step(i===n-1);draw();show();}};requestAnimationFrame(loop);attempt();}catch(e){$('message').textContent='Unable to load: '+e.message;console.error(e);}})();
 
