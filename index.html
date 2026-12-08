@@ -1,0 +1,1406 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interceptor — UNiT A (1988)</title><style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#08090d;color:#d4d8e6}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center}.wrap{width:min(100%,1000px);padding:16px;text-align:center}.head{display:flex;align-items:baseline;justify-content:space-between;margin:0 auto 10px;width:min(100%,880px);gap:10px}h1{font-size:clamp(16px,2.4vw,25px);letter-spacing:.08em;margin:0;font-weight:650}small{color:#8e94a9;font-size:12px}.stage{position:relative;width:min(100%,880px);aspect-ratio:368/284;margin:auto;background:#000;line-height:0}canvas{width:100%;height:auto;display:block;image-rendering:pixelated;image-rendering:crisp-edges}.overlay{position:absolute;inset:0;display:grid;place-content:center;background:#0009;line-height:1.5}.overlay[hidden]{display:none}button{border:1px solid #525b77;background:#191e2c;color:#e5e9f4;padding:10px 16px;border-radius:4px;cursor:pointer;font:inherit}button:hover{background:#29344f}button:disabled{opacity:.4;cursor:default}#start{font-size:18px;letter-spacing:.04em;background:#d6dbea;color:#141827;border:none;padding:13px 28px}.controls{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:14px auto 6px}.status{font:12px ui-monospace,monospace;color:#9a9fb1;min-width:120px}.foot{font-size:12px;color:#8e94a9;line-height:1.5;margin:6px auto}.stage:fullscreen{display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:#000}
+#stage > #screen,#stage > #lola{position:absolute;inset:0;width:100%;height:100%;margin:auto}
+#lola{display:none;image-rendering:auto}.stage.lola #screen{display:none}.stage.lola #lola{display:block}
+#stage:fullscreen{aspect-ratio:auto;width:100%;height:100%}
+#stage:fullscreen > #screen,#stage:fullscreen > #lola{width:min(100vw,129.577464789vh);height:min(100vh,77.173913043vw)} </style></head><body><main class="wrap"><div class="head"><h1>INTERCEPTOR</h1><small>UNiT A · Rage · Dynamic Systems · Amiga · 1988</small></div><div id="stage" class="stage"><canvas id="screen" width="368" height="284" aria-label="Interceptor native port"></canvas><canvas id="lola" aria-label="Lola Retro CRT"></canvas><div class="overlay" id="overlay"><button id="start" disabled>Enable sound</button><small id="message" style="margin-top:8px;color:#d4d8e6">50 Hz PAL · original assets</small></div></div><div class="controls"><button id="pause" disabled>Pause</button><button id="restart" disabled>Restart</button><button id="mute" disabled>Audio: ON</button><button id="crt">CRT: 1084S Curved</button><button id="full">Fullscreen</button><span id="status" class="status">Loading…</span></div><p class="foot">Native JavaScript / Canvas port · 50 Hz PAL · original graphics and SoundTracker music. No emulator, video or external dependencies. If autoplay is blocked, select Enable sound to start with synchronized music.</p></main><script>/*
+MIT License
+
+Copyright (c) 2026 Zoki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+// Lola Retro, MIT license; original WebGL shader pipeline adapted to live TRSI framebuffer.
+window.makeLola=function(canvas,source){
+const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true});if(!gl)throw Error('WebGL2 unavailable');
+const $=()=>null;
+// ===================================================================
+const frac = x => x - Math.floor(x);
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+// Console timing (NTSC / PAL)
+// ===================================================================
+const FSC = { ntsc: 3.579545, pal: 4.433619 };
+const SYSTEMS = {
+  snes: { name: 'SNES / NES', nominal: 256, pclk: { ntsc: 5.369318, pal: 5.320342 }, cpl: { ntsc: 227 + 1/3, pal: 284 + 1/6 }, lpf: { ntsc: 262, pal: 312 } },
+  md40: { name: 'Mega Drive H40', nominal: 320, pclk: { ntsc: 6.711647, pal: 6.650428 }, cpl: { ntsc: 228, pal: 285 }, lpf: { ntsc: 262, pal: 313 } },
+  md32: { name: 'Mega Drive H32', nominal: 256, pclk: { ntsc: 5.369318, pal: 5.320342 }, cpl: { ntsc: 228, pal: 285 }, lpf: { ntsc: 262, pal: 313 } },
+  ps1:  { name: 'PlayStation', nominal: 320, pclk: { ntsc: 6.711647, pal: 6.652800 }, cpl: { ntsc: 227.5, pal: 283.75 }, lpf: { ntsc: 263, pal: 314 } },
+  ps2:  { name: 'PlayStation 2', nominal: 640, pclk: { ntsc: 13.5, pal: 13.5 }, cpl: { ntsc: 227.5, pal: 283.75 }, lpf: { ntsc: 262.5, pal: 312.5 } },
+  amiga: { name: 'Amiga', nominal: 320, pclk: { ntsc: 7.15909, pal: 7.09379 }, cpl: { ntsc: 227.5, pal: 283.75 }, lpf: { ntsc: 262.5, pal: 312.5 } },
+  // Medium-res arcade (Sega Model 1/2: 496x384 progressive, 24 kHz)
+  arcade24: { name: 'Arkada · 24 kHz', nominal: 496, scan: 'fill', pclk: { ntsc: 16.0, pal: 16.0 }, cpl: { ntsc: 227.5, pal: 283.75 }, lpf: { ntsc: 262.5, pal: 312.5 } },
+  // VGA: 31.5 kHz, 200-line modes are scanned twice (400 lines at 70 Hz)
+  vga:  { name: 'PC · VGA', nominal: 320, scan: 'vga', pclk: { ntsc: 12.5875, pal: 12.5875 }, cpl: { ntsc: 227.5, pal: 283.75 }, lpf: { ntsc: 262.5, pal: 312.5 } }
+};
+const CPL_LABEL = v => { const f = frac(v); const i = Math.floor(v); if (Math.abs(f) < 1e-6) return String(i); if (Math.abs(f - 1/3) < 1e-4) return i + '⅓'; if (Math.abs(f - 1/6) < 1e-4) return i + '⅙'; if (Math.abs(f - .5) < 1e-4) return i + '½'; if (Math.abs(f - .75) < 1e-4) return i + '¾'; return fmt(v, 2); };
+
+// ===================================================================
+// GL helpers
+// ===================================================================
+let floatRT = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); console.error(log + '\n' + src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n')); throw new Error(log); }
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, 'aPos'); gl.bindAttribLocation(p, 1, 'aUV'); gl.bindAttribLocation(p, 2, 'aCol');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  p.loc = {}; return p;
+}
+const L = (p, n) => (n in p.loc) ? p.loc[n] : (p.loc[n] = gl.getUniformLocation(p, n));
+const u1 = (p, n, v) => gl.uniform1f(L(p, n), v);
+const u2 = (p, n, a, b) => gl.uniform2f(L(p, n), a, b);
+const u3 = (p, n, a) => gl.uniform3f(L(p, n), a[0], a[1], a[2]);
+const u4 = (p, n, a, b, c, d) => gl.uniform4f(L(p, n), a, b, c, d);
+const ui2 = (p, n, a, b) => gl.uniform2i(L(p, n), a, b);
+const um4 = (p, n, m) => gl.uniformMatrix4fv(L(p, n), false, m);
+const u1v = (p, n, a) => gl.uniform1fv(L(p, n), a);
+function tex(p, n, unit, t) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(L(p, n), unit); }
+
+function makeTarget(w, h, wantFloat) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  let isF = wantFloat && floatRT;
+  const alloc = f => f ? gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null)
+                       : gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  alloc(isF);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  if (isF && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { floatRT = false; isF = false; alloc(false); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex: t, fb, w, h, isF };
+}
+function freeTarget(t) { if (!t) return; gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); if (t.rb) gl.deleteRenderbuffer(t.rb); }
+function makeTexture(w, h, bytes, filter = gl.NEAREST, wrap = gl.CLAMP_TO_EDGE) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  return t;
+}
+
+const quadVAO = gl.createVertexArray();
+gl.bindVertexArray(quadVAO);
+const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+function fullscreen(target) {
+  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); }
+  gl.bindVertexArray(quadVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+const HDR = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+`;
+const VS = HDR + `in vec2 aPos; void main(){ gl_Position = vec4(aPos, 0., 1.); }`;
+const COMMON = `
+const float TAU = 6.28318530718;
+float hash13(vec3 p3){ p3 = fract(p3 * .1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+`;
+// Subcarrier phase model shared by encoder and decoder
+const PHASE = `
+uniform float uCPS, uLineFrac, uFramePhase, uFieldPhase, uPAL, uVSwitch, uStepSig;
+float physLine(int y){ return uStepSig > 1.5 ? floor(float(y) * .5) : float(y); }
+bool oddField(int y){ return uStepSig > 1.5 && (y & 1) == 1; }
+float phaseAt(float n, int y){
+  float fo = oddField(y) ? uFieldPhase : 0.;
+  return TAU * fract(fract(uCPS * n) + fract(uLineFrac * physLine(y)) + fo + uFramePhase);
+}
+float vSign(int y){
+  if (uPAL < .5) return 1.;
+  float pl = physLine(y) + uVSwitch + (oddField(y) ? 1. : 0.);
+  return mod(pl, 2.) < .5 ? 1. : -1.;
+}
+`;
+const SRCPIX = `
+uniform sampler2D uSrc; uniform ivec2 uSrcSize; uniform float uFlip; uniform float uSPP;
+vec3 srcPix(float xs, int y){
+  int x = int(floor(xs));
+  if (x < 0 || x >= uSrcSize.x || y < 0 || y >= uSrcSize.y) return vec3(0.);
+  int yy = uFlip > .5 ? uSrcSize.y - 1 - y : y;
+  return texelFetch(uSrc, ivec2(x, yy), 0).rgb;
+}
+`;
+
+// Pass 1: console encoder. RGB -> YUV, chroma band-limited and QAM-modulated onto the subcarrier.
+const ENC_FS = HDR + COMMON + PHASE + SRCPIX + `
+uniform float uChromaSigma, uMode, uNoise, uGhost, uGhostDelay, uSeed, uSigFloat;
+out vec4 o;
+vec2 enc(float n, int y){
+  vec3 c = srcPix((n + .5) / uSPP, y);
+  float Y = dot(c, vec3(.299, .587, .114));
+  vec2 uv = vec2(0.); float ws = 0.;
+  for (int k = -8; k <= 8; k++){
+    float fk = float(k);
+    float w = exp(-.5 * fk * fk / (uChromaSigma * uChromaSigma));
+    vec3 cc = srcPix((n + fk + .5) / uSPP, y);
+    float yy = dot(cc, vec3(.299, .587, .114));
+    uv += w * vec2(.492 * (cc.b - yy), .877 * (cc.r - yy));
+    ws += w;
+  }
+  uv /= ws;
+  float ph = phaseAt(n, y);
+  return vec2(Y, uv.x * sin(ph) + vSign(y) * uv.y * cos(ph));
+}
+void main(){
+  int y = int(gl_FragCoord.y);
+  float n = floor(gl_FragCoord.x);
+  vec2 r;
+  if (uMode < .5){            // RF: composite + echo + snow
+    vec2 a = enc(n, y);
+    float comp = a.x + a.y;
+    vec2 g = enc(n - uGhostDelay, y);
+    comp += uGhost * (g.x + g.y);
+    comp += (hash13(vec3(n, float(y), uSeed)) - .5) * uNoise;
+    comp += (hash13(vec3(floor(n / 7.), float(y), uSeed + 3.)) - .5) * uNoise * .8;
+    comp += sin(float(y) * .045 + uSeed * .37) * uNoise * .12;
+    r = vec2(comp, 0.);
+  } else if (uMode < 1.5){    // composite
+    vec2 a = enc(n, y); r = vec2(a.x + a.y, 0.);
+  } else {                    // S-Video: luma and chroma on separate wires
+    r = enc(n, y);
+  }
+  if (uSigFloat < .5) r = r * .4 + .3;
+  o = vec4(r, 0., 1.);
+}`;
+
+// Pass 2: TV decoder. Luma notch/low-pass (or comb), synchronous chroma demodulation, PAL delay line, TV knobs.
+const DEC_FS = HDR + COMMON + PHASE + SRCPIX + `
+uniform sampler2D uSig; uniform ivec2 uSigSize;
+uniform float uKY[41]; uniform float uKC[41];
+uniform float uMode, uComb, uSigFloat, uRGBSigma;
+uniform float uNotch, uKYfsc;
+uniform float uTint, uSat, uBright, uContrast;
+out vec4 o;
+vec2 sig(int n, int y){
+  if (n < 0 || n >= uSigSize.x || y < 0 || y >= uSigSize.y) return vec2(0.);
+  vec2 v = texelFetch(uSig, ivec2(n, y), 0).rg;
+  return uSigFloat > .5 ? v : (v - .3) / .4;
+}
+void main(){
+  int n = int(gl_FragCoord.x), y = int(gl_FragCoord.y);
+  int st = uStepSig > 1.5 ? 2 : 1;
+  float Y = 0.; vec2 uv = vec2(0.);
+  if (uMode > 2.5){           // RGB: no NTSC/PAL at all, only amplifier bandwidth
+    float xs = (float(n) + .5) / uSPP;
+    vec3 acc = vec3(0.); float ws = 0.;
+    for (int k = -6; k <= 6; k++){ float fk = float(k); float w = exp(-.5 * fk * fk / (uRGBSigma * uRGBSigma)); acc += w * srcPix(xs + fk / uSPP, y); ws += w; }
+    vec3 c = acc / ws;
+    Y = dot(c, vec3(.299, .587, .114)); uv = vec2(.492 * (c.b - Y), .877 * (c.r - Y));
+  } else {
+    bool sv = uMode > 1.5;
+    bool comb = uComb > .5 && !sv;
+    vec2 uvp = vec2(0.);
+    float vs = vSign(y), vsp = vSign(y - st);
+    for (int k = 0; k < 41; k++){
+      int nn = n + k - 20;
+      vec2 s0 = sig(nn, y);
+      float ph = phaseAt(float(nn), y) + uTint;
+      vec2 car = vec2(2. * sin(ph), 2. * vs * cos(ph));
+      if (sv){
+        Y += uKY[k] * s0.x;
+        uv += uKC[k] * s0.y * car;
+      } else if (comb){
+        float s1 = sig(nn, y - st).x;
+        Y += uKY[k] * .5 * (s0.x + s1);
+        uv += uKC[k] * .5 * (s0.x - s1) * car;
+      } else {
+        Y += uKY[k] * s0.x;
+        uv += uKC[k] * s0.x * car;
+      }
+      if (uPAL > .5){
+        vec2 sp = sig(nn, y - st);
+        float php = phaseAt(float(nn), y - st) + uTint;
+        uvp += uKC[k] * (sv ? sp.y : sp.x) * vec2(2. * sin(php), 2. * vsp * cos(php));
+      }
+    }
+    if (!sv && !comb && uNotch > 0.){
+      // Trap filter: take the chroma band back out of luma by re-modulating the decoded chroma
+      float phn = phaseAt(float(n), y) + uTint;
+      Y -= uNotch * uKYfsc * (uv.x * sin(phn) + vs * uv.y * cos(phn));
+    }
+    if (uPAL > .5) uv = .5 * (uv + uvp);
+  }
+  uv *= uSat * uContrast;
+  Y = Y * uContrast + uBright;
+  vec3 rgb = vec3(Y + 1.13983 * uv.y, Y - .39465 * uv.x - .58060 * uv.y, Y + 2.03211 * uv.x);
+  o = vec4(clamp(rgb, 0., 1.), 1.);
+}`;
+
+// Halation: light scattered inside the thick glass
+const GLOWH_FS = HDR + `
+uniform sampler2D uDec; uniform vec2 uGSize; uniform float uGamma;
+out vec4 o;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uGSize;
+  vec3 acc = vec3(0.); float ws = 0.;
+  for (int k = -6; k <= 6; k++){
+    float w = exp(-.5 * float(k * k) / 9.);
+    vec2 p = uv + vec2(float(k) / uGSize.x, 0.);
+    vec3 c = .5 * (texture(uDec, p - vec2(.25 / uGSize.x, 0.)).rgb + texture(uDec, p + vec2(.25 / uGSize.x, 0.)).rgb);
+    acc += w * pow(c, vec3(uGamma)); ws += w;
+  }
+  o = vec4(acc / ws, 1.);
+}`;
+const GLOWV_FS = HDR + `
+uniform sampler2D uTex; uniform vec2 uGSize;
+out vec4 o;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uGSize;
+  vec3 acc = vec3(0.); float ws = 0.;
+  for (int k = -6; k <= 6; k++){ float w = exp(-.5 * float(k * k) / 9.); acc += w * texture(uTex, uv + vec2(0., float(k) / uGSize.y)).rgb; ws += w; }
+  o = vec4(acc / ws, 1.);
+}`;
+
+// Tube geometry shared by the CRT and present passes
+const GEO = `
+uniform vec2 uRes; uniform float uZoom; uniform vec2 uPan; uniform vec4 uTube; uniform vec2 uCurv; uniform float uCorner;
+uniform float uDbl;   // beam lines per source line: 2 for VGA line doubling
+vec2 screenQ(){ vec2 q = gl_FragCoord.xy / uRes; q.y = 1. - q.y; return q; }
+vec2 zoomQ(vec2 q){ return (q - .5) / uZoom + .5 + uPan; }
+vec3 tubeMap(vec2 qz){
+  vec2 c = (qz - uTube.xy) / uTube.zw * 2. - 1.;
+  c *= 1. + uCurv * (c.yx * c.yx);
+  vec2 q = abs(c) - 1. + uCorner;
+  float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - uCorner;
+  return vec3(c * .5 + .5, d);
+}
+float tubePx(){ return 2. / (uTube.z * uRes.x * uZoom); }
+`;
+
+// Pass 3: electron beam + phosphor mask + glass, at screen resolution
+const CRT_FS = HDR + COMMON + GEO + `
+uniform sampler2D uDec, uGlow, uPrev;
+uniform float uSrcW, uSrcH, uVisLines, uStep, uOffset, uOverscan;
+uniform vec2 uSigma; uniform float uHSigma, uGamma, uGlowAmt, uVignette, uPersist, uAmbient, uAccumF, uJitter, uSeed;
+uniform float uMaskType, uMaskStr, uMaskPitch, uMaskAvg;
+uniform vec3 uWhite; uniform float uConv;
+out vec4 o;
+vec3 lineColor(float i, float x, float conv){
+  if (i < 0. || i >= uSrcH) return vec3(0.);
+  float jit = uJitter > 0. ? (hash13(vec3(i, uSeed, 5.)) - .5) * uJitter / uSrcW : 0.;
+  vec2 tc = vec2(x + jit, (i + .5) / uSrcH);
+  float h = max(uHSigma, .05) / uSrcW;
+  vec3 cm = texture(uDec, tc - vec2(h, 0.)).rgb, c0 = texture(uDec, tc).rgb, cp = texture(uDec, tc + vec2(h, 0.)).rgb;
+  vec3 c = .25 * cm + .5 * c0 + .25 * cp;
+  // misconvergence: the red and blue beams land a fraction of a pixel off the green one.
+  // First-order shift over a one-pixel baseline, so single-pixel detail is not turned into colour bars.
+  if (abs(conv) > .01){
+    float H1 = 1. / uSrcW;
+    vec3 g = .5 * (texture(uDec, tc + vec2(H1, 0.)).rgb - texture(uDec, tc - vec2(H1, 0.)).rgb);
+    c.r -= g.r * conv; c.b += g.b * conv;
+  }
+  return pow(clamp(c, 0., 1.), vec3(uGamma));
+}
+vec3 maskAt(vec2 mp){
+  if (uMaskType > 3.5){                     // rear-projection screen: lenticular sheet with thin black stripes, no RGB
+    float f = fract(mp.x);
+    return vec3(smoothstep(0., .18, f) * smoothstep(1., .82, f));
+  }
+  float s = mp.x * 3.;
+  if (uMaskType > 2.5){                     // shadow mask: staggered round dots
+    float ci = floor(s), fx = fract(s);
+    float fy = fract(mp.y * 1.732 + mod(ci, 2.) * .5);
+    float dt = smoothstep(.52, .30, length(vec2(fx - .5, fy - .5)));
+    float chn = mod(ci, 3.);
+    return vec3(chn < .5 ? dt : 0., (chn > .5 && chn < 1.5) ? dt : 0., chn > 1.5 ? dt : 0.);
+  }
+  vec3 m;
+  for (int ch = 0; ch < 3; ch++){
+    float d = abs(fract((s - (float(ch) + .5)) / 3. + .5) - .5) * 3.;
+    m[ch] = smoothstep(.75, .35, d);
+  }
+  if (uMaskType > 1.5){                     // slot mask: horizontal breaks, staggered per triad column
+    float col = floor(mp.x);
+    float yy = fract(mp.y * .5 + mod(col, 2.) * .5);
+    m *= smoothstep(0., .12, yy) * smoothstep(1., .88, yy);
+  }
+  return m;
+}
+vec3 shoulder(vec3 x){ const float k = .8; vec3 e = max(x - k, 0.); return min(x, vec3(k)) + (1. - k) * (1. - exp(-e / (1. - k))); }
+void main(){
+  vec2 q = screenQ(); vec2 qz = zoomQ(q);
+  vec3 tm = tubeMap(qz);
+  float px = tubePx();
+  float inside = 1. - smoothstep(-px, px, tm.z);
+  vec3 col = vec3(0.);
+  if (inside > 0.){
+    vec2 ut = tm.xy;
+    vec2 ua = (ut - .5) * (1. - uOverscan) + .5;
+    float BH = uSrcH * uDbl;
+    float Lf = ua.y * uVisLines - (uVisLines - BH) * .5;
+    float u = (Lf - uOffset - .5) / uStep;
+    float j0 = floor(u);
+    vec2 cc = ut * 2. - 1.;
+    // convergence error grows toward the edges, as on a real tube
+    float convH = clamp(uConv * (.35 + .65 * cc.x * abs(cc.x)) * uSrcW / 320., -1., 1.);
+    float convV = uConv * .5 * (.3 + .7 * cc.y * abs(cc.y));
+    for (int k = -1; k <= 2; k++){
+      float j = j0 + float(k);
+      float i = j * uStep + uOffset;
+      vec3 lc = lineColor(floor(i / uDbl), ua.x, convH);
+      vec3 sg = mix(vec3(uSigma.x), vec3(uSigma.y), sqrt(lc));
+      vec3 d = vec3(u - j) + vec3(convV, 0., -convV);
+      col += lc * exp(-.5 * d * d / (sg * sg)) / (sg * 2.5066283);
+    }
+    col *= smoothstep(-.002, .002, ua.x) * smoothstep(1.002, .998, ua.x);
+    // phosphor mask, supersampled 2x2 to keep moire down
+    float pitchPx = uMaskPitch * uZoom;
+    float str = uMaskStr * smoothstep(1.6, 2.6, pitchPx);
+    if (uMaskType > .5 && str > 0.){
+      vec2 mp = ut * uTube.zw * uRes / uMaskPitch;
+      float dp = .25 / pitchPx;
+      vec3 m = .25 * (maskAt(mp + vec2(-dp, -dp)) + maskAt(mp + vec2(dp, -dp)) + maskAt(mp + vec2(-dp, dp)) + maskAt(mp + vec2(dp, dp)));
+      col *= mix(vec3(1. - str), vec3(1.), m) / mix(1. - str, 1., uMaskAvg);
+    }
+    if (uMaskType > .5 && uMaskType < 1.5){   // aperture grille: the two horizontal damper wires
+      float hp = uTube.w * uRes.y * uZoom;
+      float sw = max(.45, hp / 4000.);
+      float d1 = (ut.y - 1. / 3.) * hp, d2 = (ut.y - 2. / 3.) * hp;
+      col *= 1. - .2 * (exp(-.5 * d1 * d1 / (sw * sw)) + exp(-.5 * d2 * d2 / (sw * sw)));
+    }
+    col *= uWhite;
+    // halation: light diffused in the glass. Energy-conserving, so it spreads light instead of adding a veil.
+    float gy = Lf / BH;
+    float gin = smoothstep(-.03, .03, gy) * smoothstep(1.03, .97, gy) * smoothstep(-.03, .03, ua.x) * smoothstep(1.03, .97, ua.x);
+    col = mix(col, texture(uGlow, vec2(ua.x, gy)).rgb * uWhite, uGlowAmt * gin);
+    col = shoulder(col);
+    float r2 = clamp(dot(cc, cc) * .5, 0., 1.);
+    col *= 1. - uVignette * pow(r2, 1.6);
+    col += uAmbient * vec3(.80, .92, .87);
+    col *= inside;
+  }
+  vec3 prev = texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0).rgb;
+  if (uAccumF < .5) prev *= prev;
+  col = max(col, prev * uPersist);
+  o = vec4(uAccumF > .5 ? col : sqrt(col), 1.);
+}`;
+
+// Pass 4: present. Bezel with screen reflection, LCD comparison, linear -> display.
+const PRES_FS = HDR + COMMON + GEO + `
+uniform sampler2D uAccum, uSrc, uGlow;
+uniform ivec2 uSrcSize; uniform float uFlip, uAccumF, uCompare, uSplit, uSrcW, uSrcH, uVisLines, uOverscan;
+uniform vec3 uBezel;
+out vec4 o;
+void main(){
+  vec2 q = screenQ(); vec2 qz = zoomQ(q);
+  vec3 tm = tubeMap(qz);
+  float px = tubePx();
+  vec3 col = texelFetch(uAccum, ivec2(gl_FragCoord.xy), 0).rgb;
+  if (uAccumF < .5) col *= col;
+  float outside = smoothstep(-px, px, tm.z);
+  if (outside > 0.){
+    float dEdge = max(tm.z, 0.);
+    vec3 bez = uBezel * (.75 + .5 * (1. - q.y));
+    bez *= .55 + .45 * smoothstep(0., .05, dEdge);
+    vec2 ut = tm.xy; vec2 cl = clamp(ut, 0., 1.); vec2 mir = cl - (ut - cl);
+    vec2 ua = (mir - .5) * (1. - uOverscan) + .5;
+    float Lf = ua.y * uVisLines - (uVisLines - uSrcH * uDbl) * .5;
+    bez += texture(uGlow, vec2(ua.x, Lf / (uSrcH * uDbl))).rgb * .30 * exp(-dEdge * 34.);
+    col = mix(col, bez, outside);
+  }
+  if (uCompare > .5){
+    if (q.x < uSplit){
+      vec2 uf = (qz - uTube.xy) / uTube.zw;
+      vec3 raw = uBezel;
+      if (all(greaterThanEqual(uf, vec2(0.))) && all(lessThanEqual(uf, vec2(1.)))){
+        raw = vec3(0.);
+        vec2 ua = (uf - .5) * (1. - uOverscan) + .5;
+        float Lf = ua.y * uVisLines - (uVisLines - uSrcH * uDbl) * .5;
+        if (ua.x >= 0. && ua.x < 1. && Lf >= 0. && Lf < uSrcH * uDbl){
+          int x = int(ua.x * uSrcW); int y = int(Lf / uDbl);
+          int yy = uFlip > .5 ? uSrcSize.y - 1 - y : y;
+          raw = pow(texelFetch(uSrc, ivec2(x, yy), 0).rgb, vec3(2.2));
+        }
+      }
+      col = raw;
+    }
+    float dl = abs(q.x - uSplit) * uRes.x;
+    col = mix(col, vec3(.70, .58, .10), smoothstep(1.6, .6, dl));
+  }
+  vec3 c = pow(max(col, 0.), vec3(1. / 2.2));
+  c += (hash12(gl_FragCoord.xy) - .5) / 255.;
+  o = vec4(c, 1.);
+}`;
+
+// 3D renderer (PS1: affine textures, vertex snapping, 15-bit + 4x4 dither; PS2: perspective-correct, trilinear)
+const P={enc:program(VS,ENC_FS),dec:program(VS,DEC_FS),gh:program(VS,GLOWH_FS),gv:program(VS,GLOWV_FS),crt:program(VS,CRT_FS),pres:program(VS,PRES_FS)};
+const NTAP = 41;
+function designFIR(H, fs) {
+  const M = (NTAP - 1) / 2, h = new Float32Array(NTAP), G = 512, df = (fs / 2) / G;
+  for (let k = 0; k < NTAP; k++) {
+    const n = k - M; let s = 0;
+    for (let i = 0; i <= G; i++) { const f = i * df; const w = (i === 0 || i === G) ? .5 : 1; s += w * H(f) * Math.cos(2 * Math.PI * f * n / fs); }
+    s *= 2 * df / fs;
+    const win = bessel0(3 * Math.sqrt(1 - (n / (M + 1)) ** 2)) / bessel0(3);   // Kaiser, beta 3
+    h[k] = s * win;
+  }
+  let dc = 0; for (const v of h) dc += v;
+  const t = H(0) / dc; for (let k = 0; k < NTAP; k++) h[k] *= t;
+  return h;
+}
+function bessel0(x) { let s = 1, t = 1; for (let k = 1; k < 30; k++) { t *= (x / (2 * k)) ** 2; s += t; } return s; }
+function firResp(h, f, fs) { const M = (h.length - 1) / 2; let s = 0; for (let k = 0; k < h.length; k++) s += h[k] * Math.cos(2 * Math.PI * f * (k - M) / fs); return s; }
+const lp = (f, fc, n) => 1 / Math.sqrt(1 + Math.pow(f / fc, 2 * n));
+const DPR_PITCH = (window.devicePixelRatio || 1) >= 2.5 ? 4 : 3;
+const state = {
+  scene: 'waterfall', system: 'md40', pal: false, preset: 'consumer',
+  cable: 'composite', decoder: 'notch', sharp: .35, sat: 1.25, tint: 0, bright: 0, contrast: 1.05, noise: 0,
+  sigLo: .2, sigHi: .44, hfocus: .5, gamma: 2.4, persist: .08, conv: .4,
+  maskType: 'slot', maskStr: .5, maskPitch: DPR_PITCH, white: 8500,
+  curvX: .045, curvY: .06, glow: .06, vignette: .3, overscan: .05, ambient: .002,
+  compare: false, split: .5, paused: false, steady: false, palUser: false
+};
+const PRESETS = {
+  consumer:  { label: 'Obični TV · composite', v: { cable: 'composite', decoder: 'notch', sharp: .35, noise: 0, sigLo: .2, sigHi: .44, hfocus: .5, persist: .08, conv: .4, maskType: 'slot', maskStr: .5, maskPitch: DPR_PITCH, curvX: .045, curvY: .06, glow: .06, vignette: .3, overscan: .05, ambient: .002, sat: 1.25, contrast: 1.05, white: 8500 } },
+  trinitron: { label: 'Trinitron · S-Video', v: { cable: 'svideo', decoder: 'notch', sharp: .3, noise: 0, sigLo: .18, sigHi: .4, hfocus: .4, persist: .06, conv: .18, maskType: 'aperture', maskStr: .5, maskPitch: DPR_PITCH, curvX: .04, curvY: 0, glow: .05, vignette: .22, overscan: .05, ambient: .001, sat: 1.15, contrast: 1.05, white: 9300 } },
+  pvm:       { label: 'Studijski monitor · RGB', v: { cable: 'rgb', decoder: 'notch', sharp: 0, noise: 0, sigLo: .14, sigHi: .32, hfocus: .3, persist: .04, conv: .05, maskType: 'aperture', maskStr: .6, maskPitch: DPR_PITCH, curvX: .02, curvY: .02, glow: .03, vignette: .15, overscan: .03, ambient: 0, sat: 1.0, contrast: 1.0, white: 6500 } },
+  rf:        { label: 'Stari TV · antenski ulaz', v: { cable: 'rf', decoder: 'notch', sharp: .5, noise: .09, sigLo: .24, sigHi: .5, hfocus: .7, persist: .12, conv: .6, maskType: 'shadow', maskStr: .45, maskPitch: DPR_PITCH, curvX: .07, curvY: .09, glow: .1, vignette: .4, overscan: .06, ambient: .005, sat: 1.15, contrast: 1.05, white: 7500 } },
+  // Arcade CRT projector (three tubes onto a flat screen): no mask, big convergence error, soft focus, grey blacks, hot centre
+  proj:      { label: 'CRT projektor · arkada', v: { cable: 'rgb', decoder: 'notch', sharp: 0, noise: 0, sigLo: .24, sigHi: .46, hfocus: .6, persist: .05, conv: .85, maskType: 'lenticular', maskStr: .4, maskPitch: DPR_PITCH, curvX: 0, curvY: 0, glow: .08, vignette: .45, overscan: .02, ambient: .006, sat: 1.18, contrast: 1.0, white: 7500 } },
+  // PC VGA monitor: fine dot mask, sharp RGB, black border around the picture
+  vga:       { label: 'PC monitor · VGA', v: { cable: 'rgb', decoder: 'notch', sharp: 0, noise: 0, sigLo: .3, sigHi: .5, hfocus: .3, persist: .03, conv: .12, maskType: 'shadow', maskStr: .45, maskPitch: Math.max(2.25, DPR_PITCH - .75), curvX: .035, curvY: .045, glow: .04, vignette: .15, overscan: -.06, ambient: .002, sat: 1.08, contrast: 1.05, white: 9300 } },
+  // Commodore 1084S on RGB: 15 kHz like a TV, so scanlines show, but no composite artefacts
+  amiga1084: { label: 'Amiga 1084S · RGB', v: { cable: 'rgb', decoder: 'notch', sharp: .1, noise: 0, sigLo: .2, sigHi: .42, hfocus: .45, persist: .05, conv: .25, maskType: 'slot', maskStr: .5, maskPitch: DPR_PITCH, curvX: .05, curvY: .06, glow: .06, vignette: .25, overscan: .02, ambient: .002, sat: 1.12, contrast: 1.05, white: 8000 } }
+};
+const CABLES = [['rf', 'RF'], ['composite', 'Composite'], ['svideo', 'S-Video'], ['rgb', 'RGB']];
+const CABLE_MODE = { rf: 0, composite: 1, svideo: 2, rgb: 3 };
+const MASKS = [['aperture', 'Aperture grille'], ['slot', 'Slot mask'], ['shadow', 'Shadow mask'], ['lenticular', 'Projekcijsko platno'], ['none', 'Bez maske']];
+const MASK_TYPE = { none: 0, aperture: 1, slot: 2, shadow: 3, lenticular: 4 };
+const MASK_AVG = { none: 1, aperture: .367, slot: .31, shadow: .19, lenticular: .84 };
+let src = { tex: null, w: 0, h: 0, flip: 0 };
+const srcTex2D = makeTexture(1, 1, new Uint8Array([0, 0, 0, 255]));
+let pipe = {}, T = {};
+let accum = [null, null], accIdx = 0;
+let KY = new Float32Array(NTAP), KC = new Float32Array(NTAP);
+
+function currentScene(){return {w:source.width,h:source.height,interlace:false};}
+function setupPipe() {
+  const sc = currentScene(), sys = SYSTEMS[state.system], std = state.pal ? 'pal' : 'ntsc';
+  const pclk = sys.pclk[std];
+  const spp = Math.max(2, Math.round(27 / pclk)), fs = pclk * spp, cpl = sys.cpl[std];
+  pipe = { spp, fs, pclk, cps: FSC[std] / fs, cpl, lineFrac: frac(cpl), frameStep: frac(sys.lpf[std] * cpl), fsc: FSC[std], lpf: sys.lpf[std], interlace: !!sc.interlace };
+  const SW = sc.w * spp;
+  if (!T.sig || T.sig.w !== SW || T.sig.h !== sc.h) {
+    ['sig', 'dec', 'gA', 'gB'].forEach(k => freeTarget(T[k]));
+    T.sig = makeTarget(SW, sc.h, true);
+    T.dec = makeTarget(SW, sc.h, false);
+    const gw = Math.max(32, Math.round(sc.w / 2)), gh = Math.max(32, Math.round(sc.h / 2));
+    T.gA = makeTarget(gw, gh, true); T.gB = makeTarget(gw, gh, true);
+  }
+  kernDirty = true; pipeDirty = false;
+  clearAccum();
+
+}
+function combActive() { return state.decoder === 'comb' && !state.pal && (state.cable === 'composite') && Math.abs(pipe.lineFrac - .5) < .05; }
+function rebuildKernels() {
+  const fsc = pipe.fsc, fs = pipe.fs, pal = state.pal;
+  let fcY = 3.3, notch = 0, fcC = 1;
+  // Consumer decoders: luma trap around the subcarrier, chroma roughly 0.5-1 MHz wide
+  if (state.cable === 'rf') { fcY = pal ? 3.6 : 2.8; notch = .95; fcC = .5; }
+  else if (state.cable === 'composite') { if (combActive()) { fcY = 4.2; notch = 0; } else { fcY = pal ? 4.2 : 3.3; notch = .92; } fcC = pal ? .8 : .6; }
+  else if (state.cable === 'svideo') { fcY = pal ? 5.0 : 4.6; fcC = pal ? 1.0 : .9; }
+  const sg = state.sharp * 1.4;
+  KY = designFIR(f => lp(f, fcY, 3) * (1 + sg * Math.exp(-(((f - 2.4) / 1.3) ** 2))), fs);
+  KC = designFIR(f => lp(f, fcC, 2), fs);
+  pipe.notch = notch; pipe.kyfsc = firResp(KY, fsc, fs);
+  kernDirty = false;
+  const note = $('#decNote');
+  if (note) {
+    let msg = '';
+    if (state.cable === 'composite' && state.decoder === 'comb') {
+      if (state.pal) msg = 'PAL televizori koriste liniju kašnjenja umjesto comb filtra, pa se ovdje ništa ne mijenja.';
+      else if (!combActive()) msg = 'Ova konzola ne obrće fazu boje iz linije u liniju (' + CPL_LABEL(pipe.cpl) + ' ciklusa), pa comb filtar ne radi i televizor pada na notch.';
+    } else if (state.decoder === 'comb' && state.cable !== 'composite') msg = 'Odvajanje boje vrijedi samo za composite. ' + (state.cable === 'rf' ? 'RF ulaz u starim televizorima išao je kroz notch.' : '');
+    note.textContent = msg; note.hidden = !msg;
+  }
+}
+function clearAccum() { for (const a of accum) if (a) { gl.bindFramebuffer(gl.FRAMEBUFFER, a.fb); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); } gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
+const view = { zoom: 1, panX: 0, panY: 0 };
+const TUBE = [0,0,1,1];
+let simT = 0, fieldCount = 0, lastTick = -1, dirty = true, lastUploaded = null;
+
+function setPhase(p) {
+  // "Bez titranja": hold the subcarrier phase still from field to field, so dot crawl stands still
+  const fc = state.steady ? 0 : fieldCount;
+  u1(p, 'uCPS', pipe.cps); u1(p, 'uLineFrac', pipe.lineFrac);
+  u1(p, 'uFramePhase', frac(fc * pipe.frameStep)); u1(p, 'uFieldPhase', pipe.frameStep);
+  u1(p, 'uPAL', state.pal ? 1 : 0); u1(p, 'uVSwitch', (fc * Math.floor(pipe.lpf)) % 2);
+  u1(p, 'uStepSig', pipe.interlace ? 2 : 1);
+}
+function setSrc(p, unit) { tex(p, 'uSrc', unit, src.tex); ui2(p, 'uSrcSize', src.w, src.h); u1(p, 'uFlip', src.flip); u1(p, 'uSPP', pipe.spp); }
+
+function renderFrame() {
+  if (pipeDirty) setupPipe();
+  if (kernDirty) rebuildKernels();
+  gl.bindTexture(gl.TEXTURE_2D,srcTex2D); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,source); src={tex:srcTex2D,w:source.width,h:source.height,flip:0};
+  const sc = currentScene(), mode = CABLE_MODE[state.cable], seed = fieldCount % 997;
+  // 1. encode
+  if (mode < 3) {
+    const p = P.enc; gl.useProgram(p); setSrc(p, 0); setPhase(p);
+    u1(p, 'uChromaSigma', clamp(.1325 * pipe.fs / 1.5, .5, 3)); u1(p, 'uMode', mode);
+    u1(p, 'uNoise', state.noise); u1(p, 'uGhost', mode === 0 ? .12 : 0); u1(p, 'uGhostDelay', Math.round(.8 * pipe.fs)); u1(p, 'uSeed', seed);
+    u1(p, 'uSigFloat', T.sig.isF ? 1 : 0);
+    fullscreen(T.sig);
+  }
+  // 2. decode
+  {
+    const p = P.dec; gl.useProgram(p); setSrc(p, 0); setPhase(p);
+    tex(p, 'uSig', 1, T.sig.tex); ui2(p, 'uSigSize', T.sig.w, T.sig.h);
+    u1v(p, 'uKY[0]', KY); u1v(p, 'uKC[0]', KC);
+    u1(p, 'uMode', mode); u1(p, 'uComb', combActive() ? 1 : 0); u1(p, 'uSigFloat', T.sig.isF ? 1 : 0); u1(p, 'uRGBSigma', .1325 * pipe.fs / 6.5);
+    u1(p, 'uNotch', pipe.notch || 0); u1(p, 'uKYfsc', pipe.kyfsc || 0);
+    u1(p, 'uTint', state.pal ? 0 : state.tint * Math.PI / 180); u1(p, 'uSat', state.sat); u1(p, 'uBright', state.bright); u1(p, 'uContrast', state.contrast);
+    fullscreen(T.dec);
+  }
+  // 3. glow
+  { const p = P.gh; gl.useProgram(p); tex(p, 'uDec', 0, T.dec.tex); u2(p, 'uGSize', T.gA.w, T.gA.h); u1(p, 'uGamma', state.gamma); fullscreen(T.gA); }
+  { const p = P.gv; gl.useProgram(p); tex(p, 'uTex', 0, T.gA.tex); u2(p, 'uGSize', T.gB.w, T.gB.h); fullscreen(T.gB); }
+  // 4. CRT
+  // VGA and medium-res arcade fill the screen with their own line count; TV modes sit in a 240/288-line raster
+  const scan = SYSTEMS[state.system].scan, vga = scan === 'vga', fill = vga || scan === 'fill';
+  const dbl = (vga && sc.h <= 300) ? 2 : 1;
+  const visLines = sc.h;
+  const prev = accum[accIdx], next = accum[1 - accIdx];
+  const geo = p => {
+    u2(p, 'uRes', canvas.width, canvas.height); u1(p, 'uZoom', view.zoom); u2(p, 'uPan', view.panX, view.panY);
+    u4(p, 'uTube', TUBE[0], TUBE[1], TUBE[2], TUBE[3]); u2(p, 'uCurv', state.curvX, state.curvY); u1(p, 'uCorner', .045);
+    u1(p, 'uSrcW', sc.w); u1(p, 'uSrcH', sc.h); u1(p, 'uVisLines', visLines); u1(p, 'uOverscan', state.curvX ? -.10 : 0); u1(p, 'uDbl', dbl);
+  };
+  {
+    const p = P.crt; gl.useProgram(p); geo(p);
+    tex(p, 'uDec', 0, T.dec.tex); tex(p, 'uGlow', 1, T.gB.tex); tex(p, 'uPrev', 2, prev.tex);
+    // interlaced sources: alternate fields, or with "Bez titranja" draw both fields every frame (same beam size)
+    const il = sc.interlace && !state.steady, sgk = (sc.interlace && state.steady) ? 2 : 1;
+    u1(p, 'uStep', il ? 2 : 1); u1(p, 'uOffset', il ? (fieldCount & 1) : 0);
+    // horizontal spot in physical units: the same beam covers more source pixels on a 640-wide mode
+    u2(p, 'uSigma', state.sigLo * sgk, Math.max(state.sigLo, state.sigHi) * sgk); u1(p, 'uHSigma', state.hfocus * sc.w / 320); u1(p, 'uGamma', state.gamma);
+    u1(p, 'uConv', state.conv);
+    u1(p, 'uGlowAmt', state.glow); u1(p, 'uVignette', state.vignette); u1(p, 'uPersist', state.persist); u1(p, 'uAmbient', state.ambient);
+    u1(p, 'uAccumF', next.isF ? 1 : 0); u1(p, 'uJitter', mode === 0 ? .5 + state.noise * 4 : 0); u1(p, 'uSeed', seed);
+    u1(p, 'uMaskType', MASK_TYPE[state.maskType]); u1(p, 'uMaskStr', state.maskStr); u1(p, 'uMaskPitch', state.maskPitch); u1(p, 'uMaskAvg', MASK_AVG[state.maskType]);
+    u3(p, 'uWhite', whitePoint(state.white));
+    fullscreen(next);
+  }
+  // 5. present
+  {
+    const p = P.pres; gl.useProgram(p); geo(p);
+    tex(p, 'uAccum', 0, next.tex); setSrc(p, 1); tex(p, 'uGlow', 2, T.gB.tex);
+    u1(p, 'uAccumF', next.isF ? 1 : 0); u1(p, 'uCompare', state.compare ? 1 : 0); u1(p, 'uSplit', state.split);
+    u3(p, 'uBezel', [.022, .025, .024]);
+    fullscreen(null);
+  }
+  accIdx = 1 - accIdx;
+}
+
+// Colour temperature of the TV's white, relative to D65, in linear light (blackbody approximation)
+function kelvinRGB(T) {
+  const t = T / 100;
+  const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+  const b = t >= 66 ? 255 : (t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307);
+  return [r, g, b].map(v => clamp(v, 0, 255) / 255);
+}
+const D65 = kelvinRGB(6500);
+let wpCache = { k: -1, v: [1, 1, 1] };
+function whitePoint(K) {
+  if (wpCache.k === K) return wpCache.v;
+  // keep white at the same brightness and only shift its tint; blue may go above 1, the shoulder absorbs it
+  const c = kelvinRGB(K).map((v, i) => Math.pow(v / D65[i], 2.2));
+  const Y = .2126 * c[0] + .7152 * c[1] + .0722 * c[2];
+  wpCache = { k: K, v: c.map(v => v / Y) };
+  return wpCache.v;
+}
+
+
+let pipeDirty=true,kernDirty=true;Object.assign(state,PRESETS.amiga1084.v,{system:'amiga',pal:true});
+return function(mode){const r=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;let w=Math.max(2,Math.round(r.width*dpr)),h=Math.max(2,Math.round(r.height*dpr));const scale=Math.min(1,Math.sqrt(4e6/(w*h)));w=Math.round(w*scale);h=Math.round(h*scale);if(canvas.width!==w||canvas.height!==h||!accum[0]){canvas.width=w;canvas.height=h;accum.forEach(freeTarget);accum=[makeTarget(w,h,true),makeTarget(w,h,true)];clearAccum();}state.curvX=mode===2?.05:0;state.curvY=mode===2?.06:0;fieldCount++;renderFrame();};
+};
+</script>
+<script>
+const PACKED=[
+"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",
+"e9kJXBPo9lN2Aegl5j82qdrr"
+];
+/* Native translation of the Interceptor intro effects. Offsets refer to HUNK 0 code and HUNK 1 data. */
+const W=368,H=284,BASE_X=8,BASE_Y=14,STRIDE=138;
+const RASTER_FIRST_COEFFICIENTS=[1689.7061463761343, 213.6920091765143, 78.92241178508814, 95.28047923481937, 0.5059187883628231, 0.4888867499174423, 39.489118149888974, -6.407924570813443, 4.1356242088166635, 0.9720541729936895, -0.20958338230028734, 93.14708531437346, 69.51963697817993, 95.31172423693218, 97.98011289911291];
+const RASTER_PHASE_COEFFICIENTS=[4.397387967393916, -3.460720806161085, -0.08067653883716734, 0.694054008310798, 0.022375660399981553, -2.1100717801278823, -0.6078335630498258, 0.20313615572351598, -0.010275800241347544, -2.1159321078775606, -0.17102507933963512, 0.6375816704578819, -0.09957020204545193, -0.779174221440208, -0.37098445849889083, 0.09403415024219036, 0.4464498886132197, -0.2297306676652766, -0.22046106566845236, -0.10899477474184917, 0.2762896626881203, -2.419506955875685, -0.5762751005718281, 0.16526672564106853, -0.1838134144767494, 0.9307400977687054, -2.761467196107379, -1.9589228193429788, 5.444378781157367, -2.6517604516266404, -9.178654532893995, 0.500724483628123, 7.305220253413074, -0.33290454237515027, -3.04556013926503, -1.5336172857240964, 2.1461352112352032, 1.2098870344239796, 3.4037538855586695, -5.936536357129347, -4.5246576996527805, 1.743041856289154, 12.145927146893904, -6.463558862926438, 1.1648189789919945, 4.1754239555716675, 1.330004801644335, -9.268486924056658, -0.18269290497360569, -4.005519386319014, 3.436196024758452, 3.154209149795877, -8.420568123507895, -6.563055684176947, 3.0000121426621673, 2.939954449108743, 1.9448077698782138, -2.500863642177336, -3.3506357696170146, 0.13672822577678106, 6.265551530274152, -0.3552456994719815, -2.969918694982506];
+const RASTER_WRITE_COEFFICIENTS=[16.56297567676094, 12.603733040831674, 5.14740833160285, -25.62449308232843, 80.24000743642384, -1.3557676167924988, -82.29039900674418, 3.486048384250725];
+class Interceptor {
+  constructor(data, unpacked){
+    this.d=data; this.u=unpacked; this.dv=new DataView(data.buffer,data.byteOffset,data.byteLength);
+    this.palette=Array.from({length:24},(_,i)=>this.dv.getUint16(0x164+2*i));
+    this.staticPixels=new Uint8Array(352*200);this.mem=new Uint8Array(27600+256);
+    for(let y=0;y<200;y++)for(let x=0;x<352;x++){
+      const p=y*132+(x>>3), mask=128>>(x&7);
+      this.staticPixels[y*352+x]=((unpacked[p]&mask)?1:0)|((unpacked[p+44]&mask)?2:0)|((unpacked[p+88]&mask)?4:0);
+    }
+    this.rgba=new Uint8ClampedArray(W*H*4);this.colors=Array.from({length:4096},(_,v)=>[17*(v>>8&15),17*(v>>4&15),17*(v&15)]);
+    this.reset();
+  }
+  reset(){
+    this.seed=0x8957;this.stars=[];for(let i=0;i<24;i++)this.stars.push(this.spawn());
+    this.logoFrame=23;this.logoTimer=10;this.logoDir=0;this.logoHold=0;
+    this.sparkMode=0;this.sparkIndex=0;this.sparkTimer=1;this.sparkPosition=0;this.sparkFrame=-1;this.sparkX=0;this.sparkY=0;this.visibleSpark={frame:-1,x:0,y:0};
+    this.scroll=new Uint8Array(8*46);this.scrollCounter=0;this.textIndex=0;
+    this.copperColors=Array.from({length:8},(_,i)=>this.dv.getUint16(0xfa+i*8));this.colorTimer=3;
+    this.mem.fill(0);this.frame=0;this.paulaPeriods=[0,0,0,0];this.render();
+  }
+  // 68000 division latency depends on operand bits; timing is expressed in PAL CCK.
+  divuCycles(a,b){let m=38,h=(b<<16)>>>0;for(let i=0;i<15;i++){let old=a;a=(a<<1)>>>0;if(old&0x80000000)a=(a-h)>>>0;else{m+=2;if(a>=h){a=(a-h)>>>0;m--;}}}return m*2;}
+  divsCycles(a,b){let q=Math.abs(Math.trunc(a/b))>>1,n=0;while(q){n+=q&1;q>>=1;}return 150+(a<0?6:0)-2*n;}
+  rand(n){const a=this.seed*21181+13391;this.seed=a%65535;if(this.prep)this.prep.divu+=this.divuCycles(a,65535)+this.divuCycles(this.seed,n);return this.seed%n;}
+  spawn(){return {vx:((this.rand(352)-176)*256<<16)>>16,vy:this.rand(180)*256,life:255};}
+  word(a,p){return (a[p]||0)*256+(a[p+1]||0);}
+  // Native equivalent of the A|(~B&C) blit at $0376. Source words are shifted
+  // as in the original; A's last word is masked, and the original modulos apply.
+  blit(a,ap,b,bp,dp,words,rows,shift,amod,bmod,dmod,visible=null){
+    let lastA=0,lastB=0;
+    for(let row=0;row<rows;row++){
+      for(let j=0;j<words;j++){
+        let aw=j===words-1?0:this.word(a,ap),bw=b?this.word(b,bp):0;
+        let av=shift?((lastA<<(16-shift))|aw>>>shift)&65535:aw;
+        let bv=shift?((lastB<<(16-shift))|bw>>>shift)&65535:bw;
+        let cv=this.word(this.mem,dp),v=av|(~bv&cv);
+        if(!visible||visible(row,j)){this.mem[dp]=v>>>8;this.mem[dp+1]=v;}lastA=aw;lastB=bw;ap+=2;bp+=2;dp+=2;
+      }ap+=amod;bp+=bmod;dp+=dmod;
+    }
+  }
+  // The original replay runs after the graphics on every sixth VBlank. Even a
+  // silent looping sample still uses Paula DMA slots. Read only the original
+  // pattern data to account for the bus load during the next star pass.
+  updatePaulaPeriods(){
+    if(this.frame===0||this.frame%6)return;
+    const m=this.u.subarray(0xac50),row=this.frame/6-1,order=Math.floor(row/64)%m[470];
+    const p=600+m[472+order]*1024+(row%64)*16;
+    for(let i=0;i<4;i++){const per=((m[p+i*4]&15)<<8)|m[p+i*4+1];if(per)this.paulaPeriods[i]=per;}
+  }
+  popcount(n){let c=0;for(n>>>=0;n;n>>>=1)c+=n&1;return c;}
+  // Piecewise bus service: separate blitter and CPU phases, with a slower
+  // service interval during the six-bitplane fetch in every raster line.
+  busAdvance(t,work,slow,lo,hi,start){
+    const span=hi-lo,service=227-span*(1-1/slow),v=Math.max(t-start,0),line=Math.floor(v/227),h=v%227;
+    const progress=line*service+Math.min(h,lo)+Math.max(0,Math.min(h-lo,span))/slow+Math.max(0,h-hi)+Math.min(t-start,0);
+    const z=progress+work,n=Math.floor(Math.max(z,0)/service),z1=Math.max(z,0)-n*service;
+    return start+n*227+Math.min(z1,lo)+Math.max(0,Math.min(z1-lo,span/slow))*slow+Math.max(z1-lo-span/slow,0)+Math.min(z,0);
+  }
+  // Characterize the global DMA scheduling as a periodic function of the horizontal beam phase.
+  // Coefficients are calibrated on the first 3000 groups of original Blitter-start traces.
+  // There are no frame-number keyed values or reference pixels in this model.
+  rasterNext(t,loads,base){
+    const h=(t%227)/227,l=loads.reduce((a,b)=>a+b,0);
+    const active=Math.max(0,Math.min(1,(t-(44*227-315))/315));
+    const cross=Math.max(0,1-Math.abs(t-44*227)/450);
+    const f=[];
+    for(const w of [1-active,active,cross]){
+      f.push(w,w*l,w*loads[0],w*loads[1],w*loads[2]);
+      for(let k=1;k<=4;k++){const a=2*Math.PI*k*h,x=Math.sin(a),y=Math.cos(a);f.push(w*x,w*y,w*x*l,w*y*l);}
+    }
+    const c=RASTER_PHASE_COEFFICIENTS;
+    return base+f.reduce((a,b,i)=>a+b*c[i],0);
+  }
+  drawStars(){
+    // $0424 updates all coordinates before $01A4 starts the 24 blits.
+    const t=this.prep={spawn:0,failx:0,faily:0,divs:0,divu:0,expiry:0,zero:0};
+    const spawn=()=>{t.spawn++;return this.spawn();};
+    for(let i=0;i<this.stars.length;i++){
+      let s=this.stars[i],x,y;s.life-=3;
+      if(s.life<=0){t.expiry++;s=this.stars[i]=spawn();}
+      for(;;){x=Math.trunc(s.vx/s.life)+176;t.divs+=this.divsCycles(s.vx,s.life);if(x===176)t.zero++;
+        if(x<0||x>336)t.failx++;
+        else{y=Math.trunc(s.vy/s.life);t.divs+=this.divsCycles(s.vy,s.life);if(y===0)t.zero++;if(y>=0&&y<=194)break;t.faily++;}
+        s=this.stars[i]=spawn();s.life-=3;
+      }s.x=x;s.y=y;
+    }this.prep=null;
+    // Global timing calibration on emulator traces, not frame-specific data.
+    this.updatePaulaPeriods();
+    const load=this.paulaPeriods.reduce((n,p)=>n+(p?Math.min(1,227/(2*p)):0),0);
+    let q1=0,q2=0;for(const s of this.stars){const q=this.d[0x20+((255-s.life)>>6)];q1+=q===1;q2+=q===2;}
+    let cck=1683.2499226+(214.654297525)*t.spawn+(79.232810634)*t.failx+(95.6366516925)*t.faily+(0.505829106)*t.divs+(0.486183592502)*t.divu+(39.7848352065)*t.expiry+(-6.45248659394)*q1+(4.1346954597)*q2+(0.761530401881)*t.zero+(-0.18684257387)*this.popcount(this.stars[0].y)+(95.3240887233)*load;
+    const [bw,cw,bs,cs,lo,hi,start,bl,cl]=[103.72381385,201.086309473,5.56888385011,1.96426161318,25.3552914674,213.469019524,10004.5211921,-1.19521917684,4.8865711733];
+    const loads=this.paulaPeriods.map(p=>p?Math.min(1,227/(2*p)):0);
+    const firstFeatures=[1,t.spawn,t.failx,t.faily,t.divs,t.divu,t.expiry,q1,q2,t.zero,this.popcount(this.stars[0].y),...loads];
+    let rasterCCK=firstFeatures.reduce((a,b,i)=>a+b*RASTER_FIRST_COEFFICIENTS[i],0),starIndex=0;
+    for(const s of this.stars){
+      const x=s.x,y=s.y,q=this.d[0x20+((255-s.life)>>6)],a=q===1?0x26c:q===2?0x200:0x194;
+      // A late destination write remains invisible in this scanout. This playfield
+      // is cleared before the next star pass, so only the visible words are retained.
+      const visible=(row,j)=>{const word=(x>>4)+j,plane=row%3,line=44+y+Math.floor(row/3);
+        const fetch=line*227+48+word*8;
+        const k=row*2+j,last=starIndex===23?1:0;
+        const features=[1,k,word,plane,last,k*last,load,k*load];
+        const write=rasterCCK+features.reduce((a,b,i)=>a+b*RASTER_WRITE_COEFFICIENTS[i],0);
+        return write<=fetch;
+      };
+      this.blit(this.d,a,this.d,a+32,y*STRIDE+(x>>4)*2,2,18,x&15,-2,0,42,visible);
+      cck=this.busAdvance(this.busAdvance(cck,bw+bl*load,bs,lo,hi,start),cw+cl*load,cs,lo,hi,start);
+      const next=this.busAdvance(this.busAdvance(rasterCCK,bw+bl*load,bs,lo,hi,start),cw+cl*load,cs,lo,hi,start);
+      rasterCCK=this.rasterNext(rasterCCK,loads,next);starIndex++;
+    }this.starEndCCK=cck; this.paulaLoad=load;
+  }
+  updateSpark(){
+    if(this.sparkMode===2){this.sparkFrame=-1;return;}
+    if(--this.sparkTimer!==0)return;this.sparkTimer=5;
+    const i=this.sparkIndex;
+    if(this.sparkMode===0){
+      if(++this.sparkIndex===9){this.sparkIndex=5;this.sparkMode=1;}
+    }else if(--this.sparkIndex<0){
+      this.sparkMode=0;this.sparkIndex=0;this.sparkTimer=80;this.sparkPosition=(this.sparkPosition+1)%3;this.sparkFrame=-1;return;
+    }
+    this.sparkFrame=i;this.sparkX=this.dv.getUint16(0x14+this.sparkPosition*4);this.sparkY=this.dv.getUint16(0x16+this.sparkPosition*4);
+  }
+  drawLogo(){
+    const x=154,y=70;
+    this.blit(this.u,0x6720+this.logoFrame*684,null,0,y*STRIDE+(x>>4)*2,4,114,x&15,-2,0,38);
+    if(this.logoHold)this.updateSpark();
+    if(--this.logoTimer!==0)return;
+    this.logoTimer=4;
+    if(this.logoDir===0){
+      if(--this.logoFrame<0){this.logoFrame=0;this.logoDir=1;this.logoHold=1;this.logoTimer=800;}
+    }else{
+      this.logoHold=0;this.sparkFrame=-1;
+      if(++this.logoFrame>23){this.logoFrame=23;this.logoDir=0;this.sparkMode=0;}
+    }
+  }
+  nextChar(){
+    let c=this.d[0x2f4+this.textIndex++];if(!c){this.textIndex=1;c=this.d[0x2f4];}return c^0xa5;
+  }
+  drawScroll(){
+    if(this.scrollCounter===0){
+      const cs=[this.nextChar(),this.nextChar()];
+      for(let y=0;y<8;y++){
+        const p=y*46;this.scroll.copyWithin(p,p+2,p+46);
+        for(let i=0;i<2;i++){
+          let c=cs[i]-32;let off=0x12f6+y*40+(c>=40?320+c-40:c);
+          if(c>=0&&c<=58)this.scroll[p+44+i]=this.d[off];
+        }
+      }this.scrollCounter=16;
+    }
+    const shift=--this.scrollCounter;
+    let dp=165*STRIDE+90;
+    for(let y=0;y<8;y++){
+      let prev=0;
+      for(let j=0;j<23;j++){
+        const v=this.word(this.scroll,y*46+j*2);const q=shift?((prev<<(16-shift))|v>>>shift)&65535:v;
+        this.mem[dp+j*2]=q>>>8;this.mem[dp+j*2+1]=q;prev=v;
+      }dp+=STRIDE;
+    }
+  }
+  step(render=true){
+    // Sprite DMA has already fetched its pointer before the main-loop update at raster $f3.
+    this.visibleSpark={frame:this.sparkFrame,x:this.sparkX,y:this.sparkY};
+    this.mem.fill(0);this.drawStars();this.drawLogo();
+    if(--this.colorTimer===0){this.colorTimer=3;this.copperColors.push(this.copperColors.shift());}
+    this.drawScroll();this.frame++;return render?this.render():this.rgba;
+  }
+  background(y){const r=y+30;return r<0x1a?7:r<0x23?6:r<0x2b?5:r<0x33?4:r<0x3a?3:r<0x40?2:r<0x45?1:r<0xc8?0:r<0xd0?1:r<0xd9?2:r<0xe3?3:r<0xee?4:r<0xfa?5:6;}
+  render(){
+    let out=this.rgba,idx=0;
+    for(let y=0;y<H;y++){
+      const ry=y-BASE_Y,bg=this.background(y),valid=ry>=0&&ry<200;
+      const scrollColor=ry>=165&&ry<173?this.copperColors[ry-165]:this.palette[4];
+      for(let x=0;x<W;x++){
+        let c=bg;const rx=x-BASE_X;
+        if(valid&&rx>=0&&rx<352){
+          const p=ry*STRIDE+(rx>>3),m=128>>(rx&7);
+          const pf1=(this.mem[p]&m?1:0)|(this.mem[p+46]&m?2:0)|(this.mem[p+92]&m?4:0);
+          const pf2=this.staticPixels[ry*352+rx];
+          if(pf1)c=pf1===4?scrollColor:this.palette[pf1];else if(pf2)c=this.palette[8+pf2];
+        }
+        const rgb=this.colors[c];out[idx++]=rgb[0];out[idx++]=rgb[1];out[idx++]=rgb[2];out[idx++]=255;
+      }
+    }
+    if(this.visibleSpark.frame>=0){
+      const p=0xa740+this.visibleSpark.frame*144;
+      for(let y=0;y<16;y++){
+        const a=this.word(this.u,p+4+y*4),b=this.word(this.u,p+6+y*4),c=this.word(this.u,p+76+y*4),d=this.word(this.u,p+78+y*4);
+        for(let x=0;x<16;x++){
+          const m=0x8000>>x,v=(a&m?1:0)|(b&m?2:0)|(c&m?4:0)|(d&m?8:0);
+          if(!v)continue;const col=this.colors[this.palette[16+v]||0],i=((BASE_Y+this.visibleSpark.y+y)*W+BASE_X+this.visibleSpark.x+x)*4;
+          out[i]=col[0];out[i+1]=col[1];out[i+2]=col[2];
+        }
+      }
+    }
+    return out;
+  }
+}
+if(typeof module!=='undefined')module.exports={Interceptor,W,H};
+
+/* Native SoundTracker 15-instrument replay; no recorded PCM.
+ * FS-UAE PAL nominal cadence: 227 cycles × 313 lines × 50 Hz.
+ * Time-weighted DAC integration, A500 two-stage low-pass and stereo crossfeed. Not sample-exact Paula emulation. */
+class SoundTracker {
+  constructor(u,rate,data){this.u=u;this.data=data;this.mod=u.subarray(0xac50);this.rate=rate;this.dv=new DataView(this.mod.buffer,this.mod.byteOffset,this.mod.byteLength);this.orders=this.mod.subarray(472,600);this.length=this.mod[470];this.samples=[];let p=600+(Math.max(...this.orders.subarray(0,this.length))+1)*1024;
+    for(let i=0;i<15;i++){let q=20+i*30,len=this.dv.getUint16(q+22)*2,vol=this.mod[q+25],loop=this.dv.getUint16(q+26),repeat=this.dv.getUint16(q+28)*2;let data=new Int8Array(this.mod.slice(p,p+len).buffer);data.fill(0,0,Math.min(4,len));this.samples.push({data,vol,loop,repeat});p+=len;}this.reset();}
+  reset(){this.ch=Array.from({length:4},()=>({s:null,pos:0,period:0,vol:0,loop:0,end:0}));this.count=0;this.row=0;this.timing=this.data?new (typeof Interceptor!=='undefined'?Interceptor:require('./native_core').Interceptor)(this.data,this.u):null;this.nextRow=this.rowTime(0);this.lp=[0,0];this.lp2=[0,0];this.led=[[0,0,0],[0,0,0]];}
+  tick(){const order=Math.floor(this.row/64)%this.length, row=this.row%64,p=600+this.orders[order]*1024+row*16;for(let i=0;i<4;i++){const j=p+i*4,n=this.mod[j+2]>>4,period=((this.mod[j]&15)<<8)|this.mod[j+1],c=this.ch[i];if(n){c.s=this.samples[n-1];c.vol=c.s.vol;}if(period&&c.s){c.period=period;c.loop=c.s.repeat>2?c.s.loop:0;c.pos=c.loop;c.end=c.s.repeat>2?Math.min(c.s.data.length,c.loop+c.s.repeat):c.s.data.length;}}this.row++;this.nextRow=this.rowTime(this.row);}
+  // The original calls its replay after the scroller blit, not at a fixed raster line.
+  // Re-run the same native timing state for the audio look-ahead; no captured timings are embedded.
+  rowTime(row){
+    let delay=0;
+    if(this.timing){const t=this.timing;while(t.frame<(row+1)*6-1)t.step(false);
+      const flags=[t.scrollCounter===0,t.logoHold,t.logoTimer===1,t.logoHold>0&&t.sparkTimer===1,t.sparkIndex===8&&t.sparkMode===0,t.sparkIndex===0&&t.sparkMode===1,t.colorTimer===1];t.step(false);
+      const features=[1,t.starEndCCK,t.paulaLoad,...flags,t.paulaLoad*(t.starEndCCK-14000)];
+      const coef=[7598.515418150323, 0.9960013338546676, 31.777833507665942, 1045.4210314610416, 8.710325711211718, 16.11965990103421, 11.332236651095052, -18.620201762924133, 3.4267012952195044, 11.931298801808905, -0.004153127339431408];
+      const scroll=features.reduce((v,x,i)=>v+x*coef[i],0);const off=600+this.orders[Math.floor(row/64)%this.length]*1024+(row%64)*16;let notes=0;for(let i=0;i<4;i++)if((this.mod[off+i*4]&15)||this.mod[off+i*4+1])notes++;
+      delay=(-290.648042+0.0121025551*scroll+4.23252631*notes)*this.rate/44100;
+    }return Math.round((row+1)*6*this.rate/50+delay);
+  }
+  // Integrate the held DAC value across each output sample instead of point sampling.
+  channel(c){
+    if(!c.s||!c.period||!c.end)return 0;
+    const step=3552550/(c.period*this.rate);let remaining=step,acc=0;
+    while(remaining>1e-10&&c.end){const index=Math.floor(c.pos),n=Math.min(remaining,index+1-c.pos);
+      acc+=c.s.data[index]*n;remaining-=n;c.pos+=n;
+      if(c.pos>=c.end-1e-10){if(c.s.repeat>2)c.pos=c.loop;else c.end=0;}
+    }return acc/step*c.vol/(128*64*2);
+  }
+  render(l,r){const rc=f=>{if(f>=this.rate*.5)return 1;const a=2*Math.PI*f/this.rate;return a/(1+a);};const c1=rc(6200),c2=rc(20000),c3=rc(7000);
+    for(let i=0;i<l.length;i++,this.count++){
+      if(this.count>=this.nextRow)this.tick();
+      const a=this.channel(this.ch[0])+this.channel(this.ch[3]),b=this.channel(this.ch[1])+this.channel(this.ch[2]);
+      for(let j=0;j<2;j++){this.lp[j]+=c1*((j===0?a:b)-this.lp[j]);this.lp2[j]+=c2*(this.lp[j]-this.lp2[j]);let v=this.lp2[j];for(let k=0;k<3;k++){this.led[j][k]+=c3*(v-this.led[j][k]);v=this.led[j][k];}}
+      l[i]=.52*this.lp2[0]+.12*this.lp2[1];r[i]=.52*this.lp2[1]+.12*this.lp2[0];
+    }
+  }
+}
+if(typeof module!=='undefined')module.exports={SoundTracker};
+
+const $=id=>document.getElementById(id),screen=$('screen'),stage=$('stage'),crt=$('crt'),ctx=screen.getContext('2d',{alpha:false});
+let core,music,ac,node,gain,epoch=null,playing=false,started=false,muted=false,mode=2,lola=null,dirty=true,exited=false;
+const modes=['RAW','1084S Flat','1084S Curved'];
+function draw(){ctx.putImageData(new ImageData(core.rgba,W,H),0,0);stage.classList.toggle('lola',mode!==0);if(mode){try{if(!lola)lola=window.makeLola($('lola'),screen);lola(mode);}catch(e){console.warn('CRT unavailable:',e);mode=0;stage.classList.remove('lola');}}crt.textContent='CRT: '+modes[mode];dirty=false;}
+function show(){ $('status').textContent=(exited?'Stopped':!started?'Ready':playing?'Running':'Paused')+' · '+(core.frame/50).toFixed(2)+' s';$('pause').textContent=playing?'Pause':'Resume';$('mute').textContent='Audio: '+(muted?'OFF':'ON');}
+function activate(){if(started||!core||ac.state!=='running')return;started=true;playing=true;music=new SoundTracker(core.u,ac.sampleRate,core.d);node=ac.createScriptProcessor(1024,0,2);gain=ac.createGain();node.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1);if(!playing){l.fill(0);r.fill(0);return;}if(epoch===null)epoch=e.playbackTime;music.render(l,r);};node.connect(gain);gain.connect(ac.destination);$('overlay').hidden=true;for(const id of ['pause','restart','mute'])$(id).disabled=false;show();}
+function attempt(){if(!core)return;try{if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)throw Error('Web Audio unavailable');ac=new A();ac.onstatechange=()=>{if(ac.state==='running')activate();};}ac.resume().then(activate).catch(()=>{});activate();setTimeout(()=>{if(!started){$('overlay').hidden=false;$('start').disabled=false;$('message').textContent='50 Hz PAL · original assets';}},250);}catch(e){$('message').textContent=e.message;}}
+function restart(){if(!started){attempt();return;}core.reset();music.reset();epoch=null;exited=false;playing=true;ac.resume();$('overlay').hidden=true;dirty=true;show();}
+$('start').onclick=()=>exited?restart():attempt();$('pause').onclick=()=>{if(!started||exited)return;playing=!playing;if(playing)ac.resume();else ac.suspend();show();};$('restart').onclick=restart;$('mute').onclick=()=>{muted=!muted;gain.gain.value=muted?0:1;show();};crt.onclick=()=>{mode=(mode+1)%3;dirty=true;};$('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(stage.requestFullscreen)stage.requestFullscreen().catch(console.warn);else if(stage.webkitRequestFullscreen)stage.webkitRequestFullscreen();};stage.oncontextmenu=e=>{e.preventDefault();if(!started)return;playing=false;exited=true;ac.suspend();$('overlay').hidden=false;$('start').textContent='Restart';show();};window.addEventListener('resize',()=>dirty=true);document.addEventListener('fullscreenchange',()=>dirty=true);
+function loop(){requestAnimationFrame(loop);if(!core)return;if(playing&&epoch!==null){const target=Math.max(0,Math.floor((ac.currentTime-epoch)*50));if(target>core.frame){while(core.frame<target)core.step(core.frame+1===target);dirty=true;show();}}if(dirty)draw();}
+(async()=>{try{const packed=Uint8Array.from(atob(PACKED.join('')),c=>c.charCodeAt(0));const data=new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());if(data.length!==91616)throw Error('Unexpected asset size');core=new Interceptor(data.subarray(0,5736),data.subarray(5736));draw();show();$('start').disabled=false;window.__intro={get frame(){return core.frame},get audioState(){return ac?.state},get started(){return started},get mode(){return mode},get dataLength(){return data.length},seek(n){if(playing)throw Error('Pause first');core.reset();for(let i=0;i<n;i++)core.step(i===n-1);draw();show();}};requestAnimationFrame(loop);attempt();}catch(e){$('message').textContent='Unable to load: '+e.message;console.error(e);}})();
+
+</script>
+</body></html>
